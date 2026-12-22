@@ -21,7 +21,7 @@
     --tile-bg:#fff; --tile-sh:#e3d7f7;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none;
-    touch-action:manipulation; -webkit-touch-callout:none;}
+    touch-action:manipulation; touch-action:pan-x pan-y; -webkit-touch-callout:none;}
   html,body{margin:0; height:100%; overflow:hidden; overscroll-behavior:none;}
   body{
     position:fixed; inset:0; width:100%;
@@ -2349,24 +2349,54 @@ $("slots").addEventListener("click", e=>{
 });
 
 // ---------- iPAD / TOUCH ----------
-// Blokker pinch-zoom og pull-to-refresh (scrolling tillates kun i scrollområder)
-document.addEventListener("touchmove", e=>{
-  if(!e.target.closest("#book-scroll, #shop-grid, #stats-list, .ovl-box, #tiles.choose")) e.preventDefault();
+// Safari kan ignorere user-scalable=no. Stanse innbygget zoom, men behold
+// vanlige trykk (inkl. raske kistetrykk) og én-finger-scroll i listene.
+const scrollAreas="#book-scroll, #shop-grid, #stats-list, .ovl-box, #tiles.choose";
+let lastTapEnd=0, tapStart=null, multiTouch=false;
+function preventZoom(e){ if(e.cancelable) e.preventDefault(); }
+function clearTap(){ tapStart=null; lastTapEnd=0; }
+document.addEventListener("touchstart", e=>{
+  if(e.touches.length>1){
+    multiTouch=true; clearTap(); preventZoom(e); return;
+  }
+  if(multiTouch || e.touches.length!==1) return;
+  const t=e.touches[0];
+  tapStart={id:t.identifier,x:t.clientX,y:t.clientY};
 }, {passive:false});
-document.addEventListener("gesturestart", e=>e.preventDefault());
-// Dobbelttrykk-zoom: touch-action:manipulation + viewport-innstillingene
-// SKAL slå det av, men ekte iPad-er zoomer likevel av og til på raske
-// dobbelttrykk (sett i felt – gjorde spilleren lei seg!). Hardt vern:
-// svelg det andre raske trykket før Safari rekker å zoome, og send et
-// syntetisk klikk i stedet – da virker kisten (3 raske trykk!) og
-// flisene helt som før, bare uten zoom. click() på målet bobler, så
-// også addEventListener-lyttere (bokstavruter m.m.) får klikket sitt.
-let lastTapEnd=0;
+document.addEventListener("touchmove", e=>{
+  if(multiTouch || e.touches.length>1 || (typeof e.scale==="number" && e.scale!==1)){
+    multiTouch=true; clearTap(); preventZoom(e); return;
+  }
+  const t=e.touches[0];
+  if(tapStart && (!t || t.identifier!==tapStart.id ||
+     Math.hypot(t.clientX-tapStart.x,t.clientY-tapStart.y)>12)) clearTap();
+  if(!e.target.closest(scrollAreas)) preventZoom(e);
+}, {passive:false});
+for(const event of ["gesturestart","gesturechange","gestureend"]){
+  document.addEventListener(event, e=>{
+    clearTap(); preventZoom(e);
+  }, {passive:false});
+}
+document.addEventListener("touchcancel", e=>{
+  clearTap(); if(!e.touches.length) multiTouch=false;
+}, {passive:false});
 document.addEventListener("touchend", e=>{
-  if(e.touches.length || e.changedTouches.length!==1){ lastTapEnd=0; return; }
+  if(multiTouch || e.touches.length || e.changedTouches.length!==1){
+    clearTap(); preventZoom(e);
+    if(!e.touches.length) multiTouch=false;
+    return;
+  }
+  const t=e.changedTouches[0];
+  if(!tapStart || t.identifier!==tapStart.id ||
+     Math.hypot(t.clientX-tapStart.x,t.clientY-tapStart.y)>12){
+    clearTap(); return;
+  }
+  tapStart=null;
   const now=Date.now();
+  // Safari kan tolke andre raske trykk som zoom. Svelg bare et faktisk
+  // trykk, ikke et sveip, og lever det vanlige klikket til spillet.
   if(now-lastTapEnd<400 && e.cancelable){
-    e.preventDefault();
+    preventZoom(e);
     if(e.target && e.target.click) e.target.click();
   }
   lastTapEnd=now;
